@@ -150,6 +150,16 @@
   .meal .memo { font-size: 12px; color: var(--ink-light); margin-top: 3px; line-height: 1.45; word-break: break-word; }
   .meal .stars { color: var(--stamp); font-size: 12px; letter-spacing: 1px; }
   .drink { cursor: pointer; }
+  .side-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+  .seg.mini { margin: 0; }
+  .seg.mini button { padding: 5px 12px; font-size: 15px; flex: none; }
+  .side-notice { font-size: 12px; background: var(--tape); padding: 8px 10px; border-radius: 3px; margin-top: 8px; line-height: 1.7; }
+  .side-notice .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .side-notice .err { margin: 0; }
+  .ph-edit { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .ph-edit .thumb { width: 72px; height: 72px; border-radius: 3px; background: var(--paper); border: 1px dashed var(--line); display: flex; align-items: center; justify-content: center; font-size: 22px; overflow: hidden; flex-shrink: 0; }
+  .ph-edit .thumb img { width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; }
+  .meal .t.untitled { color: var(--ink-light); font-style: italic; }
   .de-stars { display: flex; gap: 6px; align-items: center; }
   .de-stars button { background: none; border: none; font-size: 28px; line-height: 1; padding: 0 2px; cursor: pointer; color: var(--line); }
   .de-stars button.on { color: var(--stamp); }
@@ -354,13 +364,27 @@
     <div id="meals-wrap" hidden>
       <div class="section-title"><span class="serif">この日の食事</span><span>料理の記録より・タップで編集</span></div>
       <div class="meal-list" id="meals"></div>
-      <button class="btn btn-small" id="meal-add" style="margin-top:8px;">＋ この日の食事を追加</button>
+      <div class="side-actions">
+        <button class="btn btn-small btn-ink" id="meal-photo">📷 写真から追加</button>
+        <button class="btn btn-small" id="meal-add">＋ 手で入力</button>
+        <input type="file" id="meal-photo-input" accept="image/*,.heic,.heif" multiple hidden>
+      </div>
+      <div class="side-notice" id="meal-notice" hidden></div>
     </div>
 
     <div id="drinks-wrap" hidden>
       <div class="section-title"><span class="serif">この日のお酒</span><span>お酒の記録より・タップで編集</span></div>
       <div class="meal-list" id="drinks"></div>
-      <button class="btn btn-small" id="drink-add" style="margin-top:8px;">＋ この日のお酒を追加</button>
+      <div class="side-actions">
+        <div class="seg mini" id="drink-qtype">
+          <button data-type="wine" class="active">🍷</button>
+          <button data-type="sake">🍶</button>
+        </div>
+        <button class="btn btn-small btn-ink" id="drink-photo">📷 写真から追加</button>
+        <button class="btn btn-small" id="drink-add">＋ 手で入力</button>
+        <input type="file" id="drink-photo-input" accept="image/*,.heic,.heif" multiple hidden>
+      </div>
+      <div class="side-notice" id="drink-notice" hidden></div>
     </div>
 
     <div class="section-title"><span class="serif">過去のこの日</span></div>
@@ -495,13 +519,16 @@
 <div class="overlay" id="meal-editor" hidden>
   <div class="sheet">
     <h2 class="serif"><span id="me-title">料理を編集</span> <button class="close" id="me-close" aria-label="閉じる">✕</button></h2>
-    <p class="note" style="margin:0 0 10px;">料理記録ツール（料理タブ）と同じデータです。ここで保存すると料理記録にも反映されます。写真の追加・変更は料理記録ツールで行ってください。</p>
+    <p class="note" style="margin:0 0 10px;">食と酒の記録（料理タブ）と同じデータです。ここで保存するとそちらにも反映されます。</p>
     <div class="seg" id="me-mode">
       <button data-mode="cook" class="active">🍳 自炊</button>
       <button data-mode="eatout">🍱 外食・惣菜</button>
     </div>
     <div class="me-form">
-      <label class="lbl">日付・時間</label>
+      <label class="lbl">写真</label>
+      <div class="ph-edit" id="me-photo-box"></div>
+      <input type="file" id="me-photo-input" accept="image/*,.heic,.heif" hidden>
+      <label class="lbl">日付・時間（写真を選ぶと撮影日時が入ります）</label>
       <input type="datetime-local" id="me-datetime" class="mono">
       <label class="lbl">料理名</label>
       <input type="text" id="me-name" placeholder="例：無水きのこの炊き込みご飯">
@@ -521,6 +548,7 @@
     <p class="err" id="me-err" hidden></p>
     <div class="form-actions" style="margin-top:14px;">
       <button class="btn btn-ink" id="me-save">保存</button>
+      <button class="btn btn-small" id="me-move" hidden>🍷 お酒に移す</button>
       <button class="btn btn-danger btn-small" id="me-delete" hidden>削除</button>
     </div>
   </div>
@@ -530,13 +558,18 @@
 <div class="overlay" id="drink-editor" hidden>
   <div class="sheet">
     <h2 class="serif"><span id="de-title">お酒を編集</span> <button class="close" id="de-close" aria-label="閉じる">✕</button></h2>
-    <p class="note" style="margin:0 0 10px;">料理記録ツール（お酒タブ）と同じデータです。ここで保存するとそちらにも反映されます。写真（表・裏）の追加・変更は料理記録ツールで行ってください。</p>
+    <p class="note" style="margin:0 0 10px;">食と酒の記録（お酒タブ）と同じデータです。ここで保存するとそちらにも反映されます。</p>
     <div class="seg" id="de-type">
       <button data-type="wine" class="active">🍷 ワイン</button>
       <button data-type="sake">🍶 日本酒</button>
     </div>
     <div class="me-form">
-      <label class="lbl">記録日</label>
+      <label class="lbl">写真（表）</label>
+      <div class="ph-edit" id="de-photo-box"></div>
+      <label class="lbl">写真（裏・任意）</label>
+      <div class="ph-edit" id="de-back-box"></div>
+      <input type="file" id="de-photo-input" accept="image/*,.heic,.heif" hidden>
+      <label class="lbl">記録日（表の写真を選ぶと撮影日時が入ります）</label>
       <input type="datetime-local" id="de-datetime" class="mono">
       <label class="lbl">銘柄名</label>
       <input type="text" id="de-name" placeholder="例：〇〇シャルドネ">
@@ -551,6 +584,7 @@
     <p class="err" id="de-err" hidden></p>
     <div class="form-actions" style="margin-top:14px;">
       <button class="btn btn-ink" id="de-save">保存</button>
+      <button class="btn btn-small" id="de-move" hidden>🍚 料理に移す</button>
       <button class="btn btn-danger btn-small" id="de-delete" hidden>削除</button>
     </div>
   </div>
@@ -992,6 +1026,7 @@ async function openDay(day, opts) {
   if (S.dirty) { clearTimeout(draftTimer); await saveDraft(); }
   S.day = day;
   S.dirty = false;
+  $('meal-notice').hidden = true; $('drink-notice').hidden = true;
   switchView('today', true);
   await loadForm();
   renderToday();
@@ -1136,7 +1171,7 @@ function parseComment(comment) {
 function recipeLabel(r) {
   const p = parseComment(r.comment || '');
   if (p.mode === 'eatout') return { title: r.title || p.menuItem || '(タイトルなし)', sub: p.shopName ? '🏮 ' + p.shopName : '' };
-  return { title: r.title || '(タイトルなし)', sub: '' };
+  return { title: r.title || '(名前未入力・タップして入力)', sub: '', untitled: !r.title };
 }
 function mealsLine(day, kws) {
   const k = (kws || []).map(x => x.toLowerCase());
@@ -1174,7 +1209,7 @@ function renderMeals() {
     const ph = S.recipePhotos.get(r.id);
     return `<div class="card meal" data-rid="${esc(r.id)}">
       <div class="ph">${ph ? `<img src="${ph}" alt="">` : '🍚'}</div>
-      <div style="min-width:0;"><div class="t">${esc(l.title)}</div><div class="s mono">${tm}${l.sub ? ' ・' + esc(l.sub) : ''}</div></div>
+      <div style="min-width:0;"><div class="t${l.untitled ? ' untitled' : ''}">${esc(l.title)}</div><div class="s mono">${tm}${l.sub ? ' ・' + esc(l.sub) : ''}</div></div>
     </div>`;
   }).join('');
   for (const r of list) loadSidePhoto(RECIPE_TABLE, 'photo', r.id, S.recipePhotos, `.meal[data-rid="${CSS.escape(r.id)}"] .ph`);
@@ -1201,7 +1236,7 @@ function renderDrinks() {
     return `<div class="card meal drink" data-lid="${esc(r.id)}">
       <div class="ph">${ph ? `<img src="${ph}" alt="">` : icon}</div>
       <div style="min-width:0;">
-        <div class="t">${icon} ${esc(r.name || '(銘柄未入力)')}</div>
+        <div class="t${r.name ? '' : ' untitled'}">${icon} ${esc(r.name || '(銘柄未入力・タップして入力)')}</div>
         <div class="s">${stars}${tags.length ? ' ' + esc(tags.join('・')) : ''}</div>
         ${r.memo ? `<div class="memo">${esc(r.memo)}</div>` : ''}
       </div>
@@ -1210,10 +1245,196 @@ function renderDrinks() {
   for (const r of list) loadSidePhoto(LABEL_TABLE, 'photo', r.id, S.labelPhotos, `.drink[data-lid="${CSS.escape(r.id)}"] .ph`);
 }
 
+// ---- 写真の処理（食と酒の記録と同じ処理。変えるときは両方そろえること） ----
+// 幅900pxに縮小 → JPEG(画質0.72)のdataURL。重複チェック用のphoto_hashは縮小後のdataURL文字列のSHA-256
+const HEIC2ANY_SRC = 'https://cdnjs.cloudflare.com/ajax/libs/heic2any/0.0.1/index.min.js';
+let heicLoadPromise = null;
+function ensureHeic2any() {
+  if (window.heic2any) return Promise.resolve(window.heic2any);
+  if (heicLoadPromise) return heicLoadPromise;
+  heicLoadPromise = new Promise((resolve, reject) => {
+    const sc = document.createElement('script');
+    sc.src = HEIC2ANY_SRC;
+    sc.onload = () => window.heic2any ? resolve(window.heic2any) : reject(new Error('heic2any load failed'));
+    sc.onerror = () => { heicLoadPromise = null; reject(new Error('heic2any load failed')); };
+    document.head.appendChild(sc);
+  });
+  return heicLoadPromise;
+}
+function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = reject;
+    r.readAsDataURL(file);
+  });
+}
+function resizeDataUrl(dataUrl, maxWidth = 900, quality = 0.72) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, maxWidth / img.width);
+      const canvas = document.createElement('canvas');
+      canvas.width = img.width * scale;
+      canvas.height = img.height * scale;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL('image/jpeg', quality));
+    };
+    img.onerror = reject;
+    img.src = dataUrl;
+  });
+}
+function exifDateToIso(dt) {
+  const m = String(dt).match(/(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})/);
+  if (!m) return null;
+  const d = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+  if (isNaN(d.getTime())) return null;
+  return d.toISOString();
+}
+function getPhotoDate(file) {
+  return new Promise((resolve) => {
+    const fallback = () => resolve(file.lastModified ? new Date(file.lastModified).toISOString() : new Date().toISOString());
+    const isHeic = /heic|heif/i.test(file.type) || /\.hei[cf]$/i.test(file.name || '');
+    if (typeof EXIF === 'undefined' || isHeic) { fallback(); return; }
+    try {
+      EXIF.getData(file, function () {
+        const dt = EXIF.getTag(this, 'DateTimeOriginal') || EXIF.getTag(this, 'DateTime');
+        const iso = dt ? exifDateToIso(dt) : null;
+        if (iso) resolve(iso); else fallback();
+      });
+    } catch (e) { fallback(); }
+  });
+}
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+async function processOnePhotoFile(file) {
+  const isHeic = /heic|heif/i.test(file.type) || /\.hei[cf]$/i.test(file.name || '');
+  const dateIso = await getPhotoDate(file);
+  let dataUrl;
+  if (isHeic) {
+    const heic2any = await ensureHeic2any();
+    const result = await heic2any({ blob: file, toType: 'image/jpeg', quality: 0.8 });
+    const blob = Array.isArray(result) ? result[0] : result;
+    dataUrl = await fileToDataUrl(blob);
+  } else {
+    dataUrl = await fileToDataUrl(file);
+  }
+  const resized = await resizeDataUrl(dataUrl);
+  const hash = await sha256Hex(resized);
+  return { datetime: dateIso, photo: resized, photoHash: hash, isHeic };
+}
+function photoErrorText(file) {
+  return /heic|heif/i.test((file.type || '') + (file.name || ''))
+    ? 'HEIC画像の変換に失敗しました。iPhoneの「設定 > カメラ > フォーマット」を「互換性優先」にするか、別の写真でお試しください。'
+    : '画像を読み込めませんでした。別の写真でお試しください。';
+}
+async function fetchRecipeHashes() {
+  const { data, error } = await supa.from(RECIPE_TABLE).select('photo_hash').not('photo_hash', 'is', null);
+  if (error) throw error;
+  return new Set((data || []).map(r => r.photo_hash).filter(Boolean));
+}
+const newSideId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+function mdLabel(day) { const [, m, d] = day.split('-').map(Number); return `${m}/${d}(${C.weekday(day)})`; }
+
+// 一括登録の結果を表示（撮影日が開いている日と違うときは、その日へ移れるボタンを出す）
+function showSideNotice(el, kindLabel, byDay, skipped, failed) {
+  const parts = [];
+  for (const [day, n] of byDay) {
+    if (day === S.day) parts.push(`<div class="row">この日の${kindLabel}として${n}件登録しました。</div>`);
+    else parts.push(`<div class="row">撮影日の ${mdLabel(day)} の${kindLabel}として${n}件登録しました。<button class="btn btn-small" data-day="${day}">${mdLabel(day)}を開く</button></div>`);
+  }
+  if (skipped) parts.push(`<div class="row">${skipped}件は登録済みの写真と同じだったので飛ばしました。</div>`);
+  if (failed) parts.push(`<div class="row err">${failed}件は読み込めませんでした（HEIC変換の失敗など）。</div>`);
+  el.innerHTML = parts.join('');
+  el.hidden = !parts.length;
+}
+function setSideBusy(el, text) { el.innerHTML = `<div class="row"><span class="spin">◌</span> ${esc(text)}</div>`; el.hidden = false; }
+
+// 📷 写真から追加（料理）：1枚ずつ撮影日の料理として登録。重複は飛ばす
+async function quickAddMeals(fileList) {
+  const files = Array.from(fileList || []);
+  if (!files.length) return;
+  const note = $('meal-notice');
+  if (!supa || !online()) { note.innerHTML = '<div class="row err">写真の登録はオンラインのときだけできます。</div>'; note.hidden = false; return; }
+  setSideBusy(note, '登録済みの写真と照合しています…');
+  let existing;
+  try { existing = await fetchRecipeHashes(); } catch (e) { existing = new Set(); }
+  const byDay = new Map();
+  let skipped = 0, failed = 0, i = 0;
+  for (const file of files) {
+    setSideBusy(note, `写真を登録しています（${++i}/${files.length}）…`);
+    try {
+      const { datetime, photo, photoHash } = await processOnePhotoFile(file);
+      if (existing.has(photoHash)) { skipped++; continue; }
+      const id = newSideId();
+      const row = { id, datetime, title: '', comment: '', photo, photo_hash: photoHash };
+      const { error } = await supa.from(RECIPE_TABLE).insert(row);
+      if (error) throw error;
+      existing.add(photoHash);
+      S.recipes.push({ id, datetime, title: '', comment: '' });
+      S.recipePhotos.set(id, photo);
+      const day = dayOf(datetime);
+      byDay.set(day, (byDay.get(day) || 0) + 1);
+    } catch (e) { console.warn(e); failed++; }
+  }
+  indexRecipes(); renderMeals();
+  showSideNotice(note, '食事', byDay, skipped, failed);
+}
+
+// 📷 写真から追加（お酒）：選んだ種類で、撮影日のお酒として登録（食と酒の記録と同じく重複チェックなし）
+let drinkQuickType = 'wine';
+async function quickAddDrinks(fileList) {
+  const files = Array.from(fileList || []);
+  if (!files.length) return;
+  const note = $('drink-notice');
+  if (!supa || !online()) { note.innerHTML = '<div class="row err">写真の登録はオンラインのときだけできます。</div>'; note.hidden = false; return; }
+  const byDay = new Map();
+  let failed = 0, i = 0;
+  for (const file of files) {
+    setSideBusy(note, `写真を登録しています（${++i}/${files.length}）…`);
+    try {
+      const { datetime, photo } = await processOnePhotoFile(file);
+      const id = newSideId();
+      const row = { id, datetime, type: drinkQuickType, name: '', rating: 0, tags: '', memo: '', photo, photo_back: '' };
+      const { error } = await supa.from(LABEL_TABLE).insert(row);
+      if (error) throw error;
+      S.labels.push({ id, datetime, type: drinkQuickType, name: '', rating: 0, tags: '', memo: '' });
+      S.labelPhotos.set(id, photo);
+      const day = dayOf(datetime);
+      byDay.set(day, (byDay.get(day) || 0) + 1);
+    } catch (e) { console.warn(e); failed++; }
+  }
+  indexLabels(); renderDrinks();
+  showSideNotice(note, 'お酒', byDay, 0, failed);
+}
+
+// 編集画面の写真欄
+// state: { data: dataURL|null|undefined(読み込み中), hash, changed }
+function renderPhotoBox(boxId, st, slot, emptyIcon) {
+  const box = $(boxId);
+  const thumb = st.data === undefined ? '<span class="spin">◌</span>' : st.data ? `<img src="${st.data}" alt="">` : emptyIcon;
+  box.innerHTML = `<div class="thumb">${thumb}</div>
+    <button type="button" class="btn btn-small" data-photo-pick="${slot}">📷 ${st.data ? '差し替え' : '写真を選ぶ'}</button>
+    ${st.data ? `<button type="button" class="btn btn-small btn-danger" data-photo-clear="${slot}">外す</button>` : ''}`;
+}
+async function fetchSidePhotos(table, cols, id) {
+  const { data, error } = await supa.from(table).select(cols).eq('id', id).maybeSingle();
+  if (error) throw error;
+  return data || {};
+}
+
 // ---- お酒の編集画面（料理記録ツールの「お酒」タブと同じ保存形式） ----
 const WINE_TAGS = ['辛口','甘口','フルーティ','軽やか','濃厚','渋みしっかり','酸味しっかり','熟成向き'];
 const SAKE_TAGS = ['辛口','甘口','フルーティ','キレがある','まろやか','芳醇','すっきり','燗がおすすめ'];
 let deEditing = null, deType = 'wine', deRating = 0, deTags = [];
+let deFront = { data: null, changed: false }, deBack = { data: null, changed: false }, dePickSlot = 'front', deToken = 0;
+function deRenderPhotos() {
+  renderPhotoBox('de-photo-box', deFront, 'front', deType === 'sake' ? '🍶' : '🍷');
+  renderPhotoBox('de-back-box', deBack, 'back', '—');
+}
 function deRender() {
   document.querySelectorAll('#de-type button').forEach(b => b.classList.toggle('active', b.dataset.type === deType));
   $('de-stars').innerHTML = [1, 2, 3, 4, 5].map(n => `<button type="button" data-n="${n}" class="${n <= deRating ? 'on' : ''}">${n <= deRating ? '★' : '☆'}</button>`).join('')
@@ -1248,18 +1469,52 @@ function openDrinkEditor(id) {
     $('de-datetime').value = `${S.day}T${hm}`;
     $('de-name').value = ''; $('de-memo').value = '';
   }
+  $('de-move').hidden = !r;
+  const token = ++deToken;
+  if (r) {
+    const cached = S.labelPhotos.get(r.id);
+    deFront = { data: undefined, changed: false }; deBack = { data: undefined, changed: false };
+    fetchSidePhotos(LABEL_TABLE, 'photo,photo_back', r.id).then(row => {
+      if (token !== deToken) return;
+      if (!deFront.changed) deFront.data = row.photo || null;
+      if (!deBack.changed) deBack.data = row.photo_back || null;
+      deRenderPhotos();
+    }).catch(() => {
+      if (token !== deToken) return;
+      if (!deFront.changed) deFront.data = cached || null;
+      if (!deBack.changed) deBack.data = null;
+      deError('写真を読み込めませんでした。写真には触れずに保存できます。');
+      deRenderPhotos();
+    });
+  } else {
+    deFront = { data: null, changed: false }; deBack = { data: null, changed: false };
+  }
   deRender();
+  deRenderPhotos();
   $('drink-editor').hidden = false;
+}
+async function dePickPhoto(file) {
+  const st = dePickSlot === 'back' ? deBack : deFront;
+  try {
+    const { datetime, photo } = await processOnePhotoFile(file);
+    st.data = photo; st.changed = true;
+    if (dePickSlot === 'front') $('de-datetime').value = toLocalInput(datetime);
+    $('de-err').hidden = true;
+  } catch (e) { deError(photoErrorText(file)); }
+  deRenderPhotos();
 }
 function closeDrinkEditor() { $('drink-editor').hidden = true; deEditing = null; }
 function deError(msg) { $('de-err').textContent = msg; $('de-err').hidden = false; }
 async function saveDrink() {
   if (!supa || !online()) { deError('お酒の記録の保存はオンラインのときだけできます。'); return; }
   const name = $('de-name').value.trim(), memo = $('de-memo').value.trim();
-  if (!name && !memo) { deError('銘柄名かメモを入力してください。'); return; }
+  if (!name && !memo && !deFront.data) { deError('銘柄名・メモ・写真のいずれかを入力してください。'); return; }
   const dt = new Date($('de-datetime').value);
   if (!$('de-datetime').value || isNaN(dt.getTime())) { deError('記録日を入れてください。'); return; }
   const fields = { datetime: dt.toISOString(), type: deType, name, rating: deRating, tags: deCollectCustom().join(','), memo };
+  // 写真は変更したときだけ書き換える
+  if (deFront.changed) fields.photo = deFront.data || null;
+  if (deBack.changed) fields.photo_back = deBack.data || '';
   const btn = $('de-save'); btn.disabled = true; btn.textContent = '保存中…';
   try {
     if (deEditing) {
@@ -1267,12 +1522,15 @@ async function saveDrink() {
       const { error } = await supa.from(LABEL_TABLE).update(fields).eq('id', deEditing);
       if (error) throw error;
       const r = S.labels.find(x => x.id === deEditing);
-      if (r) Object.assign(r, fields);
+      if (r) { const { photo, photo_back, ...rest } = fields; Object.assign(r, rest); }
+      if (deFront.changed) S.labelPhotos.set(deEditing, deFront.data || null);
     } else {
-      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      const { error } = await supa.from(LABEL_TABLE).insert({ id, ...fields, photo: null, photo_back: null });
+      const id = newSideId();
+      const { error } = await supa.from(LABEL_TABLE).insert({ id, ...fields, photo: deFront.data || null, photo_back: deBack.data || '' });
       if (error) throw error;
-      S.labels.push({ id, ...fields });
+      const { photo, photo_back, ...rest } = fields;
+      S.labels.push({ id, ...rest });
+      S.labelPhotos.set(id, deFront.data || null);
     }
     indexLabels(); closeDrinkEditor(); renderDrinks();
     toast('お酒の記録に保存しました');
@@ -1295,6 +1553,8 @@ async function deleteDrink() {
 
 // ---- 料理の編集画面 ----
 let meEditing = null, meMode = 'cook';
+let mePhoto = { data: null, hash: null, changed: false }, meToken = 0, meOrigHash = null;
+function meRenderPhoto() { renderPhotoBox('me-photo-box', mePhoto, 'meal', '🍚'); }
 function setMeMode(m) {
   meMode = m;
   document.querySelectorAll('#me-mode button').forEach(b => b.classList.toggle('active', b.dataset.mode === m));
@@ -1329,7 +1589,35 @@ function openMealEditor(id) {
     $('me-datetime').value = `${S.day}T${hm}`;
     ['me-name', 'me-ingredients', 'me-steps', 'me-shop', 'me-menu'].forEach(i => { $(i).value = ''; });
   }
+  $('me-move').hidden = !r;
+  const token = ++meToken;
+  meOrigHash = null;
+  if (r) {
+    mePhoto = { data: undefined, hash: null, changed: false };
+    fetchSidePhotos(RECIPE_TABLE, 'photo,photo_hash', r.id).then(row => {
+      if (token !== meToken || mePhoto.changed) return;
+      mePhoto.data = row.photo || null; mePhoto.hash = row.photo_hash || null; meOrigHash = mePhoto.hash;
+      meRenderPhoto();
+    }).catch(() => {
+      if (token !== meToken || mePhoto.changed) return;
+      mePhoto.data = S.recipePhotos.get(r.id) || null;
+      meError('写真を読み込めませんでした。写真には触れずに保存できます。');
+      meRenderPhoto();
+    });
+  } else {
+    mePhoto = { data: null, hash: null, changed: false };
+  }
+  meRenderPhoto();
   $('meal-editor').hidden = false;
+}
+async function mePickPhoto(file) {
+  try {
+    const { datetime, photo, photoHash } = await processOnePhotoFile(file);
+    mePhoto = { data: photo, hash: photoHash, changed: true };
+    $('me-datetime').value = toLocalInput(datetime);
+    $('me-err').hidden = true;
+  } catch (e) { meError(photoErrorText(file)); }
+  meRenderPhoto();
 }
 function closeMealEditor() { $('meal-editor').hidden = true; meEditing = null; }
 function meError(msg) { $('me-err').textContent = msg; $('me-err').hidden = false; }
@@ -1347,11 +1635,20 @@ async function saveMeal() {
     comment = buildComment(ingredients, $('me-steps').value);
     fallbackTitle = comment;
   }
-  if (!title && !comment) { meError('料理名・材料・作り方（外食なら店名・メニュー）のいずれかを入力してください。'); return; }
+  if (!title && !comment && !mePhoto.data) { meError('料理名・材料・作り方（外食なら店名・メニュー）・写真のいずれかを入力してください。'); return; }
   const dtv = $('me-datetime').value;
   const dt = new Date(dtv);
   if (!dtv || isNaN(dt.getTime())) { meError('日付・時間を入れてください。'); return; }
   const fields = { datetime: dt.toISOString(), title: title || fallbackTitle || '無題の記録', comment };
+  // 写真は変更したときだけ書き換える
+  if (mePhoto.changed) { fields.photo = mePhoto.data || null; fields.photo_hash = mePhoto.data ? mePhoto.hash : null; }
+  // 新しい写真が既存の記録と同じなら確認（食と酒の記録と同じ動き）
+  if (mePhoto.changed && mePhoto.data && mePhoto.hash && mePhoto.hash !== meOrigHash) {
+    try {
+      const hashes = await fetchRecipeHashes();
+      if (hashes.has(mePhoto.hash) && !confirm('同じ写真の記録が既にあります。それでも保存しますか？')) return;
+    } catch (e) { /* 照合できなくても保存は続ける */ }
+  }
   const btn = $('me-save'); btn.disabled = true; btn.textContent = '保存中…';
   try {
     if (meEditing) {
@@ -1359,13 +1656,16 @@ async function saveMeal() {
       const { error } = await supa.from(RECIPE_TABLE).update(fields).eq('id', meEditing);
       if (error) throw error;
       const r = S.recipes.find(x => x.id === meEditing);
-      if (r) Object.assign(r, fields);
+      if (r) { const { photo, photo_hash, ...rest } = fields; Object.assign(r, rest); }
+      if (mePhoto.changed) S.recipePhotos.set(meEditing, mePhoto.data || null);
     } else {
-      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      const row = { id, ...fields, photo: null, photo_hash: null };
+      const id = newSideId();
+      const row = { id, ...fields, photo: mePhoto.data || null, photo_hash: mePhoto.data ? mePhoto.hash : null };
       const { error } = await supa.from(RECIPE_TABLE).insert(row);
       if (error) throw error;
-      S.recipes.push({ id, ...fields });
+      const { photo, photo_hash, ...rest } = fields;
+      S.recipes.push({ id, ...rest });
+      S.recipePhotos.set(id, mePhoto.data || null);
     }
     indexRecipes();
     closeMealEditor();
@@ -1388,6 +1688,55 @@ async function deleteMeal() {
   closeMealEditor();
   renderMeals();
   toast('削除しました');
+}
+
+
+// ---- 料理⇔お酒の移動（食と酒の記録の「移動」と同じ考え方。先に移動先へ書いてから元を消す） ----
+async function moveMealToDrink() {
+  if (!meEditing) return;
+  if (!supa || !online()) { meError('移動はオンラインのときだけできます。'); return; }
+  const r = S.recipes.find(x => x.id === meEditing);
+  if (!r) return;
+  if (!confirm('この記録をお酒に移しますか？（料理からは消え、写真はお酒の表の写真になります。材料・作り方は移りません）')) return;
+  try {
+    let photo = mePhoto.data;
+    if (photo === undefined) photo = (await fetchSidePhotos(RECIPE_TABLE, 'photo', r.id)).photo || null;
+    const title = $('me-name').value.trim();
+    const row = { id: r.id, datetime: r.datetime, type: 'wine', name: title === '無題の記録' ? '' : title, rating: 0, tags: '', memo: '', photo: photo || null, photo_back: '' };
+    let res = await supa.from(LABEL_TABLE).insert(row);
+    if (res.error) throw res.error;
+    res = await supa.from(RECIPE_TABLE).delete().eq('id', r.id);
+    if (res.error) throw new Error('お酒には登録しましたが、料理側を消せませんでした：' + res.error.message);
+    S.recipes = S.recipes.filter(x => x.id !== r.id); S.recipePhotos.delete(r.id);
+    const { photo: _p, ...rest } = row;
+    S.labels.push(rest); S.labelPhotos.set(r.id, photo || null);
+    indexRecipes(); indexLabels(); closeMealEditor(); renderMeals(); renderDrinks();
+    toast('お酒に移しました');
+    openDrinkEditor(r.id);
+  } catch (e) { meError('移せませんでした：' + ((e && e.message) || e)); }
+}
+async function moveDrinkToMeal() {
+  if (!deEditing) return;
+  if (!supa || !online()) { deError('移動はオンラインのときだけできます。'); return; }
+  const r = S.labels.find(x => x.id === deEditing);
+  if (!r) return;
+  const hasBack = !!deBack.data;
+  if (!confirm('この記録を料理に移しますか？（お酒からは消え、表の写真が料理の写真になります。評価・タグ・メモは移りません'
+    + (hasBack ? '。裏の写真は消えます' : '') + '）')) return;
+  try {
+    let photo = deFront.data;
+    if (photo === undefined) photo = (await fetchSidePhotos(LABEL_TABLE, 'photo', r.id)).photo || null;
+    const row = { id: r.id, datetime: r.datetime, title: $('de-name').value.trim(), comment: '', photo: photo || null, photo_hash: photo ? await sha256Hex(photo) : null };
+    let res = await supa.from(RECIPE_TABLE).insert(row);
+    if (res.error) throw res.error;
+    res = await supa.from(LABEL_TABLE).delete().eq('id', r.id);
+    if (res.error) throw new Error('料理には登録しましたが、お酒側を消せませんでした：' + res.error.message);
+    S.labels = S.labels.filter(x => x.id !== r.id); S.labelPhotos.delete(r.id);
+    S.recipes.push({ id: row.id, datetime: row.datetime, title: row.title, comment: '' }); S.recipePhotos.set(r.id, photo || null);
+    indexRecipes(); indexLabels(); closeDrinkEditor(); renderMeals(); renderDrinks();
+    toast('料理に移しました');
+    openMealEditor(r.id);
+  } catch (e) { deError('移せませんでした：' + ((e && e.message) || e)); }
 }
 
 // =====================================================================
@@ -1857,6 +2206,10 @@ document.querySelector('main').addEventListener('click', (e) => {
   const drinkCard = e.target.closest('.drink[data-lid]');
   if (drinkCard) { openDrinkEditor(drinkCard.dataset.lid); return; }
   if (e.target.closest('#meal-add')) { openMealEditor(null); return; }
+  if (e.target.closest('#meal-photo')) { $('meal-photo-input').click(); return; }
+  if (e.target.closest('#drink-photo')) { $('drink-photo-input').click(); return; }
+  const qt = e.target.closest('#drink-qtype button[data-type]');
+  if (qt) { drinkQuickType = qt.dataset.type; document.querySelectorAll('#drink-qtype button').forEach(b => b.classList.toggle('active', b === qt)); return; }
   if (e.target.closest('#drink-add')) { openDrinkEditor(null); return; }
   if (e.target.closest('#more-btn')) { S.timelineLimit += 120; renderTimeline(); return; }
   const yb = e.target.closest('#event-years button');
@@ -1921,7 +2274,24 @@ $('csv-go').addEventListener('click', runCsvImport);
 $('lightbox').addEventListener('click', () => { $('lightbox').hidden = true; });
 $('me-mode').addEventListener('click', (e) => { const b = e.target.closest('button[data-mode]'); if (b) setMeMode(b.dataset.mode); });
 $('me-save').addEventListener('click', saveMeal);
-$('de-type').addEventListener('click', (e) => { const b = e.target.closest('button[data-type]'); if (!b) return; deTags = deCollectCustom(); deType = b.dataset.type; deRender(); });
+$('me-move').addEventListener('click', moveMealToDrink);
+$('de-move').addEventListener('click', moveDrinkToMeal);
+$('meal-photo-input').addEventListener('change', (e) => { const f = e.target.files; if (f && f.length) quickAddMeals(Array.from(f)); e.target.value = ''; });
+$('drink-photo-input').addEventListener('change', (e) => { const f = e.target.files; if (f && f.length) quickAddDrinks(Array.from(f)); e.target.value = ''; });
+$('me-photo-input').addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) { mePhoto = { data: undefined, hash: null, changed: true }; meRenderPhoto(); mePickPhoto(f); } });
+$('de-photo-input').addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) { const st = dePickSlot === 'back' ? deBack : deFront; st.data = undefined; st.changed = true; deRenderPhotos(); dePickPhoto(f); } });
+$('meal-editor').addEventListener('click', (e) => {
+  if (e.target.closest('[data-photo-pick]')) { $('me-photo-input').click(); return; }
+  if (e.target.closest('[data-photo-clear]')) { mePhoto = { data: null, hash: null, changed: true }; meRenderPhoto(); return; }
+  const img = e.target.closest('.ph-edit img'); if (img) { $('lightbox-img').src = img.src; $('lightbox').hidden = false; }
+});
+$('drink-editor').addEventListener('click', (e) => {
+  const pick = e.target.closest('[data-photo-pick]'); if (pick) { dePickSlot = pick.dataset.photoPick; $('de-photo-input').click(); return; }
+  const clr = e.target.closest('[data-photo-clear]');
+  if (clr) { if (clr.dataset.photoClear === 'back') deBack = { data: null, changed: true }; else deFront = { data: null, changed: true }; deRenderPhotos(); return; }
+  const img = e.target.closest('.ph-edit img'); if (img) { $('lightbox-img').src = img.src; $('lightbox').hidden = false; }
+});
+$('de-type').addEventListener('click', (e) => { const b = e.target.closest('button[data-type]'); if (!b) return; deTags = deCollectCustom(); deType = b.dataset.type; deRender(); deRenderPhotos(); });
 $('de-stars').addEventListener('click', (e) => { const b = e.target.closest('button[data-n]'); if (!b) return; deRating = Number(b.dataset.n); deTags = deCollectCustom(); deRender(); });
 $('de-presets').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-t]'); if (!b) return;
@@ -1946,6 +2316,8 @@ document.addEventListener('visibilitychange', () => {
     if (!S.dirty && S.view === 'today' && S.day !== today() && S._openedOn && S._openedOn !== today() && S.day === S._openedOn) openDay(today());
     S._openedOn = today();
     sync();
+    // 料理記録ツールから戻ってきたときに、料理・お酒を読み直す
+    loadRecipes(); loadLabels();
   }
 });
 S._openedOn = today();
