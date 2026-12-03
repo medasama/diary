@@ -40,6 +40,8 @@
   .serif { font-family: 'Shippori Mincho', serif; }
   .mono { font-family: 'JetBrains Mono', monospace; }
   [hidden] { display: none !important; }
+  /* ダブルタップでの拡大を止める（2本指での拡大は使える） */
+  html, body, button, a, input, select, textarea, label, .cell, .entry, .meal, .past { touch-action: manipulation; }
 
   /* ---------- header ---------- */
   header.top {
@@ -101,11 +103,11 @@
 
   /* ---------- today ---------- */
   .datebar { display: flex; align-items: center; gap: 6px; margin: 4px 0 10px; }
-  .datebar .arrow { background: none; border: 1px solid var(--line); border-radius: 50%; width: 34px; height: 34px; cursor: pointer; font-size: 15px; flex-shrink: 0; }
+  .datebar .arrow { background: none; border: 1px solid var(--line); border-radius: 50%; width: 40px; height: 40px; cursor: pointer; font-size: 17px; flex-shrink: 0; }
   .datebar .datelabel { flex: 1; text-align: center; position: relative; }
   .datebar .datelabel .serif { font-size: 19px; }
   .datebar .datelabel .yr { font-size: 11px; color: var(--ink-light); display: block; }
-  .datebar .datelabel input[type=date] { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+  .datebar .datelabel input[type=date] { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; font-size: 16px; }
   .todaybtn { font-size: 12px; }
 
   .form { padding: 14px; }
@@ -198,7 +200,7 @@
   /* ---------- calendar ---------- */
   .calhead { display: flex; align-items: center; gap: 8px; margin: 4px 0 8px; }
   .calhead .serif { flex: 1; text-align: center; font-size: 19px; }
-  .calhead .arrow { background: none; border: 1px solid var(--line); border-radius: 50%; width: 34px; height: 34px; cursor: pointer; }
+  .calhead .arrow { background: none; border: 1px solid var(--line); border-radius: 50%; width: 40px; height: 40px; cursor: pointer; font-size: 17px; }
   .calgrid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
   .calgrid .wd { font-size: 11px; text-align: center; color: var(--ink-light); padding: 2px 0; }
   .calgrid .wd.sun { color: var(--stamp); }
