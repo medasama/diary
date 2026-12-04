@@ -1,5 +1,5 @@
 // 日記帳 service worker：画面の部品だけをキャッシュ（日記のデータはIndexedDBに暗号文で保存）
-const CACHE = 'diary-shell-v2';
+const CACHE = 'diary-shell-v3';
 const SHELL = ['./', './index.html', './core.js', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 const CDN = ['cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 

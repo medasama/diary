@@ -162,6 +162,25 @@
   .ph-edit .thumb { width: 72px; height: 72px; border-radius: 3px; background: var(--paper); border: 1px dashed var(--line); display: flex; align-items: center; justify-content: center; font-size: 22px; overflow: hidden; flex-shrink: 0; }
   .ph-edit .thumb img { width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; }
   .meal .t.untitled { color: var(--ink-light); font-style: italic; }
+  /* この日の食事：朝食・昼食・夕食にまとめ、タップで開いて中身ごとに編集（食と酒の記録の「日付ごと」と同じ） */
+  .mg-group { background: var(--paper-card); border: 1px solid var(--line); border-radius: 3px; box-shadow: 2px 3px 0 rgba(43,58,66,0.06); }
+  .mg-head { display: block; width: 100%; text-align: left; color: var(--ink); background: none; border: none; padding: 10px 12px; cursor: pointer; }
+  .mg-head:active { background: #ece7d8; }
+  .mg-row { display: flex; align-items: center; gap: 8px; }
+  .mg-name { font-size: 14px; font-weight: 500; }
+  .mg-count { font-size: 11px; color: var(--ink-light); }
+  .mg-chevron { margin-left: auto; color: var(--ink-light); font-size: 12px; transition: transform 0.15s ease; }
+  .mg-group.open .mg-chevron { transform: rotate(180deg); }
+  .mg-summary { display: flex; align-items: center; gap: 8px; margin-top: 8px; min-width: 0; }
+  .mg-group.open .mg-summary { display: none; }
+  .mg-thumbs { display: flex; gap: 4px; flex-shrink: 0; }
+  .mg-thumb { width: 36px; height: 36px; border-radius: 2px; flex-shrink: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--line); color: var(--ink-light); font-size: 14px; }
+  .mg-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .mg-thumb.has { border: none; }
+  .mg-more { font-size: 11px; color: var(--ink-light); align-self: center; }
+  .mg-titles { font-size: 12px; color: var(--ink-light); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .mg-body { display: none; padding: 0 8px 8px; }
+  .mg-group.open .mg-body { display: grid; gap: 8px; }
   .de-stars { display: flex; gap: 6px; align-items: center; }
   .de-stars button { background: none; border: none; font-size: 28px; line-height: 1; padding: 0 2px; cursor: pointer; color: var(--line); }
   .de-stars button.on { color: var(--stamp); }
@@ -1199,22 +1218,67 @@ function mealTextFor(day) {
   return list.map(recipeText).concat(drinks.map(r => [r.name, r.tags, r.memo].filter(Boolean).join('\n'))).join('\n');
 }
 
+// ---- 食事（朝食・昼食・夕食）への振り分け：記録の時刻から判定（食と酒の記録と同じ区切り） ----
+// 境界を変えるときは、食と酒の記録の MEAL_DEFS と同じ値にそろえること
+const MEAL_DEFS = [
+  { id: 'breakfast', label: '🌅 朝食', from: 4 * 60,  to: 11 * 60 },
+  { id: 'lunch',     label: '☀️ 昼食', from: 11 * 60, to: 15 * 60 },
+  { id: 'dinner',    label: '🌙 夕食', from: 17 * 60, to: 22 * 60 },
+  { id: 'other',     label: '🍵 間食・夜食' }
+];
+function mealIdOf(iso) {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return 'other';
+  const m = d.getHours() * 60 + d.getMinutes();
+  const hit = MEAL_DEFS.find(def => def.from !== undefined && m >= def.from && m < def.to);
+  return hit ? hit.id : 'other';
+}
+function groupByMeal(items) {
+  const sorted = items.slice().sort((a, b) => new Date(a.datetime) - new Date(b.datetime));
+  return MEAL_DEFS
+    .map(def => ({ def, items: sorted.filter(e => mealIdOf(e.datetime) === def.id) }))
+    .filter(m => m.items.length > 0);
+}
+const openMealGroups = new Set(); // 開いている食事のまとまり（再描画しても開いたまま）
+function mealCardHtml(r) {
+  const l = recipeLabel(r);
+  const d = new Date(r.datetime);
+  const tm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const ph = S.recipePhotos.get(r.id);
+  return `<div class="card meal" data-rid="${esc(r.id)}">
+      <div class="ph">${ph ? `<img src="${ph}" alt="">` : '🍚'}</div>
+      <div style="min-width:0;"><div class="t${l.untitled ? ' untitled' : ''}">${esc(l.title)}</div><div class="s mono">${tm}${l.sub ? ' ・' + esc(l.sub) : ''}</div></div>
+    </div>`;
+}
+function mealGroupHtml(meal) {
+  const key = `${S.day}|${meal.def.id}`;
+  const open = openMealGroups.has(key);
+  const shown = meal.items.slice(0, 4);
+  const more = meal.items.length - shown.length;
+  const titles = meal.items.map(r => recipeLabel(r)).filter(l => !l.untitled).map(l => l.title).join('・');
+  const thumbs = shown.map(r => {
+    const ph = S.recipePhotos.get(r.id);
+    return `<div class="mg-thumb${ph ? ' has' : ''}" data-rid="${esc(r.id)}">${ph ? `<img src="${ph}" alt="">` : '🍚'}</div>`;
+  }).join('');
+  return `<section class="mg-group${open ? ' open' : ''}" data-key="${esc(key)}">
+      <button type="button" class="mg-head">
+        <div class="mg-row"><span class="mg-name serif">${meal.def.label}</span><span class="mg-count mono">${meal.items.length}件</span><span class="mg-chevron">▼</span></div>
+        <div class="mg-summary">
+          <div class="mg-thumbs">${thumbs}</div>
+          ${more > 0 ? `<span class="mg-more">+${more}</span>` : ''}
+          <span class="mg-titles">${titles ? esc(titles) : '(名前未入力)'}</span>
+        </div>
+      </button>
+      <div class="mg-body">${meal.items.map(mealCardHtml).join('')}</div>
+    </section>`;
+}
 function renderMeals() {
   // 料理記録が読めたときだけ表示（読めない環境では追加ボタンも出さない）
   $('meals-wrap').hidden = !S.recipesLoaded;
   const list = S.recipesByDay.get(S.day) || [];
   if (!list.length) { $('meals').innerHTML = `<p class="muted" style="margin:0 2px;">この日の料理記録はありません。</p>`; return; }
-  $('meals').innerHTML = list.map(r => {
-    const l = recipeLabel(r);
-    const d = new Date(r.datetime);
-    const tm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-    const ph = S.recipePhotos.get(r.id);
-    return `<div class="card meal" data-rid="${esc(r.id)}">
-      <div class="ph">${ph ? `<img src="${ph}" alt="">` : '🍚'}</div>
-      <div style="min-width:0;"><div class="t${l.untitled ? ' untitled' : ''}">${esc(l.title)}</div><div class="s mono">${tm}${l.sub ? ' ・' + esc(l.sub) : ''}</div></div>
-    </div>`;
-  }).join('');
-  for (const r of list) loadSidePhoto(RECIPE_TABLE, 'photo', r.id, S.recipePhotos, `.meal[data-rid="${CSS.escape(r.id)}"] .ph`);
+  $('meals').innerHTML = groupByMeal(list).map(mealGroupHtml).join('');
+  for (const r of list) loadSidePhoto(RECIPE_TABLE, 'photo', r.id, S.recipePhotos, `.meal[data-rid="${CSS.escape(r.id)}"] .ph, .mg-thumb[data-rid="${CSS.escape(r.id)}"]`);
 }
 function loadSidePhoto(table, col, id, cache, selector) {
   if (cache.has(id)) return;
@@ -1222,8 +1286,10 @@ function loadSidePhoto(table, col, id, cache, selector) {
   supa.from(table).select(col).eq('id', id).maybeSingle().then(({ data }) => {
     if (!data || !data[col]) return;
     cache.set(id, data[col]);
-    const box = document.querySelector(selector);
-    if (box) box.innerHTML = `<img src="${data[col]}" alt="">`;
+    document.querySelectorAll(selector).forEach(box => {
+      box.innerHTML = `<img src="${data[col]}" alt="">`;
+      box.classList.add('has');
+    });
   }).catch(() => cache.delete(id));
 }
 function renderDrinks() {
@@ -1380,6 +1446,7 @@ async function quickAddMeals(fileList) {
       S.recipePhotos.set(id, photo);
       const day = dayOf(datetime);
       byDay.set(day, (byDay.get(day) || 0) + 1);
+      openMealGroups.add(`${day}|${mealIdOf(datetime)}`); // 追加した食事のまとまりは開いて見せる
     } catch (e) { console.warn(e); failed++; }
   }
   indexRecipes(); renderMeals();
@@ -2203,6 +2270,13 @@ $('photo-date-input').addEventListener('change', async (e) => {
 // どこかのカード・日付ボタンを押したら、その日を開く
 document.querySelector('main').addEventListener('click', (e) => {
   if (e.target.closest('.meal img')) { const img = e.target.closest('img'); $('lightbox-img').src = img.src; $('lightbox').hidden = false; return; }
+  const mgHead = e.target.closest('.mg-head');
+  if (mgHead) {
+    const g = mgHead.closest('.mg-group');
+    const key = g.dataset.key;
+    if (g.classList.toggle('open')) openMealGroups.add(key); else openMealGroups.delete(key);
+    return;
+  }
   const mealCard = e.target.closest('.meal[data-rid]');
   if (mealCard) { openMealEditor(mealCard.dataset.rid); return; }
   const drinkCard = e.target.closest('.drink[data-lid]');
