@@ -1034,6 +1034,33 @@ async function saveCurrent() {
   renderToday(true);
 }
 
+// ---- 自動保存：アプリを閉じる・切り替える・画面を消す・別の日に移るときに、未保存の変更を保存する ----
+// ・空にした変更（＝その日の削除）は自動保存しない。削除は保存ボタン・削除ボタンのときだけ
+// ・保存のしかたは保存ボタンと同じ（暗号化 → 端末に保存 → 送信。送れなければ次に開いたとき送る）
+let autoSaving = null, autoSavedNotice = false;
+function autoSaveIfDirty() {
+  if (!S.key || !S.dirty) return Promise.resolve(false);
+  if (autoSaving) return autoSaving;
+  autoSaving = (async () => {
+    clearTimeout(draftTimer);
+    const day = S.day;
+    const f = currentFields();
+    if (sameAsSaved(f)) { S.dirty = false; return false; }
+    const v = C.makeVersion(day, f);
+    if (v.deleted) { await saveDraft(); return false; }
+    await putVersions([v]);
+    if (S.day === day) {
+      S.dirty = false;
+      $('save-btn').disabled = true;
+      $('delete-btn').hidden = false;
+      $('save-state').textContent = '自動で保存しました・' + savedLabel();
+    }
+    await idbDel('meta', 'draft:' + day).catch(() => {});
+    return true;
+  })().catch((e) => { console.warn('自動保存に失敗', e); return false; }).finally(() => { autoSaving = null; });
+  return autoSaving;
+}
+
 async function deleteCurrent() {
   if (!S.entryMap.has(S.day)) return;
   if (!confirm(`${C.formatDay(S.day, true)} の記録を削除します。よろしいですか？`)) return;
@@ -1063,7 +1090,10 @@ function renderOcc() {
 
 async function openDay(day, opts) {
   if (!C.isValidDay(day)) return;
-  if (S.dirty) { clearTimeout(draftTimer); await saveDraft(); }
+  if (S.dirty) {
+    const from = S.day;
+    if (await autoSaveIfDirty()) toast(`${C.formatDay(from).replace(/^\d+年/, '')}の内容を自動で保存しました`);
+  }
   S.day = day;
   S.dirty = false;
   $('meal-notice').hidden = true; $('drink-notice').hidden = true;
@@ -2408,7 +2438,12 @@ $('meal-editor').addEventListener('click', (e) => { if (e.target === $('meal-edi
 window.addEventListener('online', () => { renderStatus(); sync(); if (S.key) { loadRecipes(); loadLabels(); } });
 window.addEventListener('offline', renderStatus);
 document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    autoSaveIfDirty().then(ok => { if (ok) autoSavedNotice = true; });
+    return;
+  }
   if (document.visibilityState === 'visible' && S.key) {
+    if (autoSavedNotice) { autoSavedNotice = false; toast('書きかけの内容を自動で保存しました'); }
     // 日付が変わっていて、何も書いていなければ今日へ
     if (!S.dirty && S.view === 'today' && S.day !== today() && S._openedOn && S._openedOn !== today() && S.day === S._openedOn) openDay(today());
     S._openedOn = today();
@@ -2417,6 +2452,7 @@ document.addEventListener('visibilitychange', () => {
     loadRecipes(); loadLabels();
   }
 });
+window.addEventListener('pagehide', () => { autoSaveIfDirty(); });
 S._openedOn = today();
 window.addEventListener('scroll', () => $('topbar').classList.toggle('scrolled', window.scrollY > 4), { passive: true });
 
