@@ -936,7 +936,26 @@ function makeChipField(root, suggestEl, field, prefix, onChange) {
 const tagField = makeChipField($('tags-field'), $('tags-suggest'), 'tags', '#', markDirty);
 const peopleField = makeChipField($('people-field'), $('people-suggest'), 'people', '@', markDirty);
 
-function autoGrow() { const t = $('in-body'); t.style.height = 'auto'; t.style.height = Math.max(120, t.scrollHeight + 2) + 'px'; }
+// 本文欄の高さを内容に合わせる。
+// 本物の欄を一度縮めて測ると、その瞬間にページが短くなり、スクロール位置が飛ぶ（長文で枠が上下にずれる原因）。
+// そこで、見えない複製に同じ文章を入れて高さを測り、本物の欄は縮めずに高さだけを1回で設定する。
+let bodyMeasure = null;
+function autoGrow() {
+  const t = $('in-body');
+  if (!bodyMeasure) {
+    bodyMeasure = document.createElement('textarea');
+    bodyMeasure.className = 'body-input';
+    bodyMeasure.setAttribute('aria-hidden', 'true');
+    bodyMeasure.tabIndex = -1;
+    bodyMeasure.style.cssText = 'position:absolute; top:0; left:-9999px; visibility:hidden; height:0; min-height:0; overflow:hidden; pointer-events:none;';
+    document.body.appendChild(bodyMeasure);
+  }
+  bodyMeasure.style.width = t.getBoundingClientRect().width + 'px';
+  bodyMeasure.value = t.value;
+  const border = t.offsetHeight - t.clientHeight;
+  const h = Math.max(120, bodyMeasure.scrollHeight + border) + 'px';
+  if (t.style.height !== h) t.style.height = h;
+}
 
 function currentFields() {
   return { title: $('in-title').value, body: $('in-body').value, tags: tagField.get(), people: peopleField.get() };
@@ -2246,6 +2265,8 @@ $('lock-btn').addEventListener('click', () => unlockWith($('lock-pass').value, $
 
 $('in-title').addEventListener('input', markDirty);
 $('in-body').addEventListener('input', () => { autoGrow(); markDirty(); });
+let growTimer = null;
+window.addEventListener('resize', () => { clearTimeout(growTimer); growTimer = setTimeout(autoGrow, 150); }); // 画面の向き・幅が変わったら高さを合わせ直す
 $('in-title').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); $('in-body').focus(); } });
 document.addEventListener('keydown', (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && S.view === 'today' && S.dirty) { e.preventDefault(); saveCurrent(); }
