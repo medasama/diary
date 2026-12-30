@@ -92,6 +92,68 @@
     } catch (e) { return null; }
   }
 
+  // ---------------------------------------------------------------
+  // Duetからの受け取り（書き方は README「Duetから書き込む」）
+  //  公開鍵で暗号化し、秘密鍵（合言葉で暗号化して保存）だけで戻せる
+  //  ECDH P-256（1件ごとに使い捨ての鍵）→ HKDF-SHA256 → AES-256-GCM
+  // ---------------------------------------------------------------
+  const INBOX_INFO = 'diary-inbox-v1'; // 変えると、過去に受け取った日記が読めなくなる
+  const ECDH = { name: 'ECDH', namedCurve: 'P-256' };
+
+  async function createInboxKey() {
+    const kp = await subtle().generateKey(ECDH, true, ['deriveBits']);
+    return {
+      type: 'key',
+      jwk: await subtle().exportKey('jwk', kp.privateKey),
+      pub: bufToB64(await subtle().exportKey('raw', kp.publicKey)),
+    };
+  }
+  async function inboxAesKey(priv, pub, epkBytes, usage) {
+    const bits = await subtle().deriveBits({ name: 'ECDH', public: pub }, priv, 256);
+    const base = await subtle().importKey('raw', bits, 'HKDF', false, ['deriveKey']);
+    return subtle().deriveKey(
+      { name: 'HKDF', hash: 'SHA-256', salt: epkBytes, info: new TextEncoder().encode(INBOX_INFO) },
+      base, { name: 'AES-GCM', length: 256 }, false, [usage]
+    );
+  }
+  const inboxAad = (day) => new TextEncoder().encode('diary-inbox:' + day);
+
+  // 書き込む側（Duet）の手順の見本。アプリ自身は使わない（テスト用）
+  async function sealInbox(pubB64, day, fields) {
+    const pub = await subtle().importKey('raw', b64ToBuf(pubB64), ECDH, false, []);
+    const eph = await subtle().generateKey(ECDH, true, ['deriveBits']);
+    const epk = new Uint8Array(await subtle().exportKey('raw', eph.publicKey));
+    const key = await inboxAesKey(eph.privateKey, pub, epk, 'encrypt');
+    const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+    const data = new TextEncoder().encode(JSON.stringify({ title: fields.title || '', body: fields.body || '' }));
+    const ct = await subtle().encrypt({ name: 'AES-GCM', iv, additionalData: inboxAad(day) }, key, data);
+    return { day, epk: bufToB64(epk), iv: bufToB64(iv), ciphertext: bufToB64(ct) };
+  }
+  // 行を戻す。失敗（偽の行・壊れた行・別の鍵）は null
+  async function openInbox(jwk, row) {
+    try {
+      const epk = b64ToBuf(row.epk);
+      const priv = await subtle().importKey('jwk', jwk, ECDH, false, ['deriveBits']);
+      const pub = await subtle().importKey('raw', epk, ECDH, false, []);
+      const key = await inboxAesKey(priv, pub, epk, 'decrypt');
+      const buf = await subtle().decrypt({ name: 'AES-GCM', iv: b64ToBuf(row.iv), additionalData: inboxAad(row.day) }, key, b64ToBuf(row.ciphertext));
+      const p = JSON.parse(new TextDecoder().decode(buf));
+      if (!p || typeof p !== 'object' || !isValidDay(row.day)) return null;
+      const title = typeof p.title === 'string' ? p.title.trim() : '';
+      const body = typeof p.body === 'string' ? p.body.replace(/\s+$/, '') : '';
+      if (!title && !body.trim()) return null;
+      return { day: row.day, title, body, tags: [], people: [], duet: true, ref: inboxRef(row) };
+    } catch (e) { return null; }
+  }
+  // 1件を指す名前。行番号ではなく暗号文側の値を使うので、同じ行を入れ直されても同じ1件として扱える
+  function inboxRef(row) { return row.epk + '.' + row.iv; }
+
+  // 日記帳だけの控え（秘密鍵・Duetの日記を消した印）。合言葉の鍵で暗号化する
+  async function sealPrivate(key, obj) { return encryptJSON(key, obj, 'private'); }
+  async function openPrivate(key, row) {
+    try { return await decryptJSON(key, row.iv, row.ciphertext, 'private'); } catch (e) { return null; }
+  }
+
   // 版の集まりから、日ごとの最新版だけを残す（削除された日は除く）
   // 「最新」は暗号文の中の ts で決める（サーバーの時刻や行番号は信用しない）
   function reduceLatest(versions) {
@@ -329,6 +391,7 @@
     KDF_SALT_B64, KDF_ITERATIONS,
     bufToB64, b64ToBuf, deriveKey, exportKey, importKey, encryptJSON, decryptJSON,
     makeVersion, encryptRow, decryptRow, reduceLatest,
+    createInboxKey, sealInbox, openInbox, inboxRef, sealPrivate, openPrivate,
     toDay, parseDay, addDays, weekday, isValidDay, formatDay, WEEKDAYS,
     normalizeTag, splitTagInput, tagStats, occurrence,
     sortDesc, sameDayPast, missingDays, isEvent, groupEvents, search, findByKeywords,
