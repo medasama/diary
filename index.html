@@ -196,9 +196,6 @@
   .past .pastbody { font-size: 13px; color: var(--ink-light); line-height: 1.6; margin: 0 0 8px; white-space: pre-wrap; word-break: break-word;
     display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
   .past .meals { font-size: 12px; color: var(--ink-light); margin-top: 6px; }
-  #duet-list .past { cursor: default; margin-top: 14px; }
-  #duet-list .pastbody { display: block; -webkit-line-clamp: none; max-height: none; overflow: visible; }
-  .duetmark { font-size: 12px; color: var(--stamp); font-weight: 700; }
   .past .when .ago { font-size: 12px; color: var(--stamp); font-weight: 700; }
   .missing { display: flex; flex-wrap: wrap; gap: 6px; }
   .missing button { font-size: 12px; padding: 5px 9px; border: 1px dashed var(--stamp); color: var(--stamp); background: transparent; border-radius: 3px; cursor: pointer; }
@@ -384,8 +381,6 @@
       <div class="savestate" id="save-state"></div>
       <div class="occ" id="occ"></div>
     </div>
-
-    <div id="duet-list"></div>
 
     <div id="meals-wrap" hidden>
       <div class="section-title"><span class="serif">この日の食事</span><span>料理の記録より・タップで編集</span></div>
@@ -637,7 +632,7 @@ const SUPABASE_URL = 'https://edfrjxjdzxutcjeayfac.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_GVtanlT_gDwSEQSsZPC_NQ_nEK-60x2';
 const TABLE = 'diary-entries';
 const INBOX_TABLE = 'diary-inbox';     // Duetが入れる日記（公開鍵で暗号化済み）
-const PRIVATE_TABLE = 'diary-private'; // 日記帳だけの控え（合言葉で暗号化した秘密鍵と、消した印）
+const PRIVATE_TABLE = 'diary-private'; // 日記帳だけの控え（合言葉で暗号化した秘密鍵）
 const RECIPE_TABLE = 'recipe-log';
 const LABEL_TABLE = 'label-log';
 
@@ -657,7 +652,7 @@ const S = {
   entryMap: new Map(),  // day -> 最新版
   entries: [],
   lastId: 0,
-  inbox: [], inboxByDay: new Map(), inboxBad: 0, inboxError: null, inboxKey: null, // Duetから届いた日記
+  inbox: [], synced: false, formRefs: [], inboxBad: 0, inboxError: null, inboxKey: null, // Duetから届いた日記
   syncing: false, syncError: null,
   recipes: [], recipesByDay: new Map(), recipesLoaded: false, recipePhotos: new Map(),
   labels: [], labelsByDay: new Map(), labelsLoaded: false, labelPhotos: new Map(),
@@ -809,13 +804,14 @@ async function sync(opts) {
       await decryptPending(); rebuild();
       afterDataChange(before);
     }
-    S.syncError = null;
+    S.syncError = null; S.synced = true;
   } catch (e) {
     console.warn('sync failed', e);
     S.syncError = (e && e.message) || String(e);
   }
   S.syncing = false; renderStatus();
   if (syncQueued) { syncQueued = false; sync(); }
+  else if (!S.syncError) await mergeInbox().catch(e => { console.warn('Duetの日記を入れられません', e); S.inboxError = (e && e.message) || String(e); });
 }
 
 let channel = null;
@@ -868,11 +864,11 @@ async function putVersions(versions) {
 
 // =====================================================================
 // Duetから届いた日記
-//  これまでの日記（diary-entries と、この端末の diary-db）には一切書き込まない。
-//  端末のコピーも別のデータベースに分けて置く
+//  受け取った暗号文を秘密鍵で戻し、その日のふつうの日記に足して、合言葉の暗号で保存する。
+//  受け取った行そのものと、端末のコピー（別のデータベース）はそのまま残る
 // =====================================================================
-const inboxRows = new Map(), privRows = new Map(), privOut = new Map(); // id -> 行（privOut は未送信）
-const inboxDec = new Map(), privDec = new Map();                        // id -> 復号した中身 or null
+const inboxRows = new Map(), privRows = new Map(); // id -> 行
+const inboxDec = new Map(), privDec = new Map();   // id -> 復号した中身 or null
 let idb2 = null, inboxSyncing = null, inboxQueued = false;
 function idb2Open() {
   return new Promise((resolve, reject) => {
@@ -896,23 +892,16 @@ function idb2Req(store, mode, fn) {
 }
 async function idb2Clear() { for (const s of ['inbox', 'private', 'out']) await idb2Req(s, 'readwrite', st => st.clear()); }
 
-const hasDay = (day) => S.entryMap.has(day) || S.inboxByDay.has(day);
-const allEntries = () => S.entries.concat(S.inbox);      // 同じ日は、自分の日記 → Duetの順
-const countDays = (list) => new Set(list.map(e => e.day)).size;
-
 async function rebuildInbox() {
   for (const [id, r] of privRows) if (!privDec.has(id)) privDec.set(id, await C.openPrivate(S.key, r));
   // 鍵の控えが複数あるときは、一番古いものを使う（どの端末でも同じ鍵になる）
   S.inboxKey = null;
-  const hidden = new Set();
   for (const id of Array.from(privRows.keys()).sort((a, b) => a - b)) {
     const p = privDec.get(id);
     if (!p) continue;
     if (p.type === 'key' && p.jwk && p.pub && !S.inboxKey) S.inboxKey = p;
-    if (p.type === 'hide') hidden.add(p.ref);
   }
-  for (const r of privOut.values()) { const p = await C.openPrivate(S.key, r); if (p && p.type === 'hide') hidden.add(p.ref); }
-  const list = [], byDay = new Map();
+  const list = [];
   let bad = 0;
   if (S.inboxKey) {
     const ids = Array.from(inboxRows.keys()).sort((a, b) => a - b);
@@ -921,19 +910,16 @@ async function rebuildInbox() {
     for (const id of ids) {
       const e = inboxDec.get(id);
       if (!e) { bad++; continue; }
-      if (hidden.has(e.ref) || seen.has(e.ref)) continue;
+      if (seen.has(e.ref)) continue;
       seen.add(e.ref); list.push(e);
-      if (!byDay.has(e.day)) byDay.set(e.day, []);
-      byDay.get(e.day).push(e);
     }
   }
-  S.inbox = list; S.inboxByDay = byDay; S.inboxBad = bad;
+  S.inbox = list; S.inboxBad = bad;
 }
 async function loadInboxLocal() {
   idb2 = await idb2Open();
   (await idb2Req('inbox', 'readonly', st => st.getAll())).forEach(r => inboxRows.set(r.id, r));
   (await idb2Req('private', 'readonly', st => st.getAll())).forEach(r => privRows.set(r.id, r));
-  (await idb2Req('out', 'readonly', st => st.getAll())).forEach(r => privOut.set(r.iv, r));
   await rebuildInbox();
 }
 async function pullInto(table, cols, store, map) {
@@ -954,18 +940,12 @@ function syncInbox() {
     try {
       do {
         inboxQueued = false;
-        for (const r of Array.from(privOut.values())) {
-          const { error } = await supa.from(PRIVATE_TABLE).insert({ iv: r.iv, ciphertext: r.ciphertext });
-          if (error) throw error;
-          // 送れた印は、読み直して手元に入るまで消さない
-        }
         const n = await pullInto(PRIVATE_TABLE, 'id,iv,ciphertext', 'private', privRows)
           + await pullInto(INBOX_TABLE, 'id,day,epk,iv,ciphertext', 'inbox', inboxRows);
-        const got = new Set(Array.from(privRows.values()).map(r => r.iv));
-        for (const iv of Array.from(privOut.keys())) if (got.has(iv)) { privOut.delete(iv); await idb2Req('out', 'readwrite', st => st.delete(iv)); }
-        if (n) { await rebuildInbox(); renderView(); }
+        if (n) await rebuildInbox();
       } while (inboxQueued);
       S.inboxError = null;
+      await mergeInbox();
     } catch (e) {
       console.warn('inbox sync failed', e);
       S.inboxError = (e && e.message) || String(e);
@@ -973,6 +953,28 @@ function syncInbox() {
     if (!$('settings').hidden) renderSettingsInfo();
   })();
   return inboxSyncing;
+}
+// まだ入っていない分を、その日の日記に足す
+//  ・入れたかどうかは、その日の最新版の refs で見る。端末が何台あっても、編集・削除のあとでも、二重には入らない
+//  ・日記の同期が済む前（最新版が分からないうち）と、書きかけの日には入れない。次の同期のときに入れる
+let merging = false;
+async function mergeInbox() {
+  if (merging || !S.synced || S.syncing || !S.inbox.length) return;
+  merging = true;
+  try {
+    const latest = C.latestVersions(S.dec.values());
+    const before = S.entryMap.get(S.day);
+    const versions = [];
+    for (const day of new Set(S.inbox.map(e => e.day))) {
+      if (day === S.day && S.dirty) continue;
+      const v = C.mergeInbox(day, latest.get(day) || null, S.inbox.filter(e => e.day === day));
+      if (!v) continue;
+      // 表の1行の上限（20万文字）を超える分は送れず、ほかの日記の送信まで止めてしまうので入れない
+      if (new TextEncoder().encode(JSON.stringify(v)).length > 145000) { S.inboxError = `${day} の日記が長すぎて入れられません`; continue; }
+      versions.push(v);
+    }
+    if (versions.length) { await putVersions(versions); afterDataChange(before); }
+  } finally { merging = false; }
 }
 function subscribeInbox() {
   if (!supa) return;
@@ -1018,28 +1020,6 @@ async function copyPublicKey() {
   } catch (e) {
     toast('コピーできませんでした：' + ((e && e.message) || e));
   } finally { btn.disabled = false; }
-}
-
-function renderDuet() {
-  const list = S.inboxByDay.get(S.day) || [];
-  $('duet-list').innerHTML = list.map(e => `
-    <div class="card past">
-      <div class="when"><span class="duetmark">Duet</span></div>
-      ${e.title ? `<h3 class="serif" style="margin:0 0 4px; font-size:16px;">${esc(e.title)}</h3>` : ''}
-      ${e.body ? `<div class="pastbody">${esc(e.body)}</div>` : ''}
-      <button class="btn btn-danger btn-small" data-duet-del="${esc(e.ref)}">削除</button>
-    </div>`).join('');
-}
-// 消した印を1行足して、表示から外す（Duetが入れた暗号文は残る）
-async function hideDuet(ref) {
-  if (!confirm('この日記を削除します。よろしいですか？')) return;
-  const row = await C.sealPrivate(S.key, { type: 'hide', ref });
-  await idb2Req('out', 'readwrite', st => st.put(row));
-  privOut.set(row.iv, row);
-  await rebuildInbox();
-  renderView();
-  toast('削除しました');
-  syncInbox();
 }
 
 // =====================================================================
@@ -1149,7 +1129,7 @@ function autoGrow() {
 }
 
 function currentFields() {
-  return { title: $('in-title').value, body: $('in-body').value, tags: tagField.get(), people: peopleField.get() };
+  return { title: $('in-title').value, body: $('in-body').value, tags: tagField.get(), people: peopleField.get(), refs: S.formRefs };
 }
 function sameAsSaved(f) {
   const e = S.entryMap.get(S.day);
@@ -1170,6 +1150,7 @@ function savedLabel() {
   const e = S.entryMap.get(S.day);
   if (!e) return '';
   const pending = Array.from(S.outbox.values()).some(o => o.day === S.day);
+  if ((e.refs || []).length && e.ts === C.parseDay(e.day).getTime()) return pending ? 'この端末に保存済み（送信待ち）' : '保存済み'; // Duetの分だけの日は、書いた時刻がない
   const d = new Date(e.ts);
   const when = `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   return pending ? `この端末に保存済み（送信待ち）・${when}` : `保存済み・${when}`;
@@ -1196,11 +1177,13 @@ async function loadForm() {
   const e = S.entryMap.get(day);
   const draft = await loadDraft(day);
   if (day !== S.day) return;
-  const src = draft || e || { title: '', body: '', tags: [], people: [] };
+  // 削除した日も、取り込み済みのDuetの日記は引き継ぐ（書き直したときに戻ってこないように）
+  const src = draft || e || { title: '', body: '', tags: [], people: [], refs: (C.latestVersions(S.dec.values()).get(day) || {}).refs };
   $('in-title').value = src.title || '';
   $('in-body').value = src.body || '';
   tagField.set(src.tags || []);
   peopleField.set(src.people || []);
+  S.formRefs = src.refs || [];
   autoGrow();
   S.remoteChanged = false; $('remote-banner').hidden = true;
   $('delete-btn').hidden = !e;
@@ -1255,7 +1238,7 @@ function autoSaveIfDirty() {
 async function deleteCurrent() {
   if (!S.entryMap.has(S.day)) return;
   if (!confirm(`${C.formatDay(S.day, true)} の記録を削除します。よろしいですか？`)) return;
-  await putVersions([C.makeVersion(S.day, { deleted: true })]);
+  await putVersions([C.makeVersion(S.day, { deleted: true, refs: S.entryMap.get(S.day).refs })]);
   S.dirty = false;
   await idbDel('meta', 'draft:' + S.day).catch(() => {});
   await loadForm();
@@ -1303,7 +1286,6 @@ function renderToday(skipForm) {
   $('next-day').disabled = false;
   tagField.refresh(); peopleField.refresh();
   renderOcc();
-  renderDuet();
   renderMeals();
   renderDrinks();
   renderPast();
@@ -1312,25 +1294,21 @@ function renderToday(skipForm) {
 
 function renderPast() {
   const list = C.sameDayPast(S.entryMap, S.day);
-  for (const e of S.inbox) {
-    if (e.day.slice(4) === S.day.slice(4) && e.day < S.day) list.push({ yearsAgo: Number(S.day.slice(0, 4)) - Number(e.day.slice(0, 4)), entry: e });
-  }
-  list.sort((a, b) => a.yearsAgo - b.yearsAgo);
   const el = $('past');
   if (!list.length) { el.innerHTML = `<p class="muted" style="margin:0 2px;">過去のこの日の記録はまだありません。</p>`; return; }
   el.innerHTML = list.map(({ yearsAgo, entry }) => `
     <div class="card past" data-day="${entry.day}">
-      <div class="when"><span class="ago">${yearsAgo}年前</span><span class="stamp mono">${esc(C.formatDay(entry.day, true))}</span>${duetMark(entry)}</div>
+      <div class="when"><span class="ago">${yearsAgo}年前</span><span class="stamp mono">${esc(C.formatDay(entry.day, true))}</span></div>
       ${entry.title ? `<h3 class="serif" style="margin:0 0 4px; font-size:16px;">${esc(entry.title)}</h3>` : ''}
       ${entry.body ? `<div class="pastbody">${esc(entry.body)}</div>` : ''}
       ${chipsHtml(entry)}
-      ${entry.duet && S.entryMap.has(entry.day) ? '' : mealsLine(entry.day)}
+      ${mealsLine(entry.day)}
     </div>`).join('');
 }
 
 function renderMissing() {
   const t = today();
-  const list = C.missingDays({ has: hasDay }, t, 30).filter(d => d !== S.day);
+  const list = C.missingDays(S.entryMap, t, 30).filter(d => d !== S.day);
   $('missing-wrap').hidden = !list.length;
   if (!list.length) return;
   $('missing-count').textContent = `直近30日で${list.length}日`;
@@ -2060,7 +2038,6 @@ function chipsHtml(e) {
   if (!(e.tags.length || e.people.length)) return '';
   return `<div class="chips-inline">${e.tags.map(t => `<span class="tagchip">#${esc(t)}</span>`).join('')}${e.people.map(p => `<span class="personchip">@${esc(p)}</span>`).join('')}</div>`;
 }
-const duetMark = (e) => (e.duet ? '<span class="duetmark">Duet</span>' : '');
 function highlight(text, kws) {
   let h = esc(text);
   for (const k of kws) {
@@ -2076,10 +2053,10 @@ function entryCard(e, kws, showYear) {
   // 見出しがない日は、本文をそのまま見せる（見出し欄に本文の冒頭を重ねて出さない）
   const title = e.title ? `<h3 class="serif ttl">${highlight(e.title, k)}</h3>` : '';
   return `<article class="card entry" data-day="${e.day}">
-    <div class="head"><span class="d mono">${showYear ? e.day.slice(2, 4) + '/' : ''}${m}/${d}(${C.weekday(e.day)})</span>${title}${duetMark(e)}</div>
+    <div class="head"><span class="d mono">${showYear ? e.day.slice(2, 4) + '/' : ''}${m}/${d}(${C.weekday(e.day)})</span>${title}</div>
     ${e.body ? `<div class="bd"${e.title ? '' : ' style="color:var(--ink);"'}>${highlight(e.body, k)}</div>` : ''}
     ${chipsHtml(e)}
-    ${e.mealOnly ? '<div class="note" style="margin:0 0 4px;">日記なし（料理・お酒の記録のみ）</div>' : ''}${e.duet && S.entryMap.has(e.day) ? '' : mealsLine(e.day, k)}
+    ${e.mealOnly ? '<div class="note" style="margin:0 0 4px;">日記なし（料理・お酒の記録のみ）</div>' : ''}${mealsLine(e.day, k)}
   </article>`;
 }
 
@@ -2098,7 +2075,7 @@ function renderCalendar() {
   let count = 0, countable = 0;
   for (let d = 1; d <= daysIn; d++) {
     const day = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-    const e = S.entryMap.get(day) || (S.inboxByDay.get(day) || [])[0];
+    const e = S.entryMap.get(day);
     const cls = ['cell'];
     if (new Date(y, m - 1, d).getDay() === 0) cls.push('sun');
     if (e) { cls.push('has'); if (e.title) cls.push('tt'); count++; }
@@ -2141,24 +2118,23 @@ function monthHead(ym, extra) {
 }
 
 function renderTimeline() {
-  const list = C.sortDesc(allEntries());
+  const list = C.sortDesc(S.entries);
   if (!list.length) { $('list-timeline').innerHTML = `<p class="muted">まだ記録がありません。</p>`; return; }
   const shown = list.slice(0, S.timelineLimit);
   const perMonth = new Map();
-  new Set(list.map(e => e.day)).forEach(d => perMonth.set(d.slice(0, 7), (perMonth.get(d.slice(0, 7)) || 0) + 1));
+  list.forEach(e => perMonth.set(e.day.slice(0, 7), (perMonth.get(e.day.slice(0, 7)) || 0) + 1));
   let html = '', cur = '';
   for (const e of shown) {
     const ym = e.day.slice(0, 7);
     if (ym !== cur) { cur = ym; html += monthHead(ym, `${perMonth.get(ym)}日分`); }
     html += entryCard(e);
   }
-  if (list.length > shown.length) html += `<button class="btn" id="more-btn" style="width:100%; margin-top:8px;">もっと見る（残り${countDays(list.slice(shown.length))}日）</button>`;
+  if (list.length > shown.length) html += `<button class="btn" id="more-btn" style="width:100%; margin-top:8px;">もっと見る（残り${list.length - shown.length}日）</button>`;
   $('list-timeline').innerHTML = html;
 }
 
 function renderEvents() {
-  // Duetの日記は分けてまとめる（間に入ると、連続する日のまとまりが切れるため）
-  const groups = C.groupEvents(S.entries).concat(C.groupEvents(S.inbox)).sort((a, b) => (a.start < b.start ? 1 : a.start > b.start ? -1 : 0));
+  const groups = C.groupEvents(S.entries);
   const years = Array.from(new Set(groups.map(g => g.start.slice(0, 4)))).sort().reverse();
   if (S.eventYear === null) S.eventYear = years[0] || 'all';
   $('event-years').innerHTML = years.map(y => `<button data-y="${y}" class="${S.eventYear === y ? 'active' : ''}">${y}年</button>`).join('')
@@ -2195,10 +2171,10 @@ function runSearch() {
   const any = q.keyword.trim() || q.tag || q.person || q.from || q.to;
   if (!any) { $('q-count').textContent = 'キーワードやタグで絞り込めます。'; $('q-results').innerHTML = ''; return; }
   // 料理も探す：日記の日は料理の文字も対象にし、料理記録だけの日も候補に入れる
-  const pool = allEntries().map(e => ({ ...e, mealText: e.duet && S.entryMap.has(e.day) ? '' : mealTextFor(e.day) }));
+  const pool = S.entries.map(e => ({ ...e, mealText: mealTextFor(e.day) }));
   if (!q.tag && !q.person) {
     for (const day of new Set([...S.recipesByDay.keys(), ...S.labelsByDay.keys()])) {
-      if (!hasDay(day)) pool.push({ day, title: '', body: '', tags: [], people: [], mealText: mealTextFor(day), mealOnly: true });
+      if (!S.entryMap.has(day)) pool.push({ day, title: '', body: '', tags: [], people: [], mealText: mealTextFor(day), mealOnly: true });
     }
   }
   const res = C.search(pool, q);
@@ -2251,7 +2227,7 @@ async function retag(field, fromName, toName) {
   const versions = targets.map((e, i) => {
     let arr = e[field].filter(t => t !== fromName);
     if (toName && !arr.includes(toName)) arr = [...arr, toName];
-    return C.makeVersion(e.day, { title: e.title, body: e.body, tags: field === 'tags' ? arr : e.tags, people: field === 'people' ? arr : e.people }, base + i);
+    return C.makeVersion(e.day, { title: e.title, body: e.body, tags: field === 'tags' ? arr : e.tags, people: field === 'people' ? arr : e.people, refs: e.refs }, base + i);
   });
   await putVersions(versions);
   return versions.length;
@@ -2289,6 +2265,7 @@ async function bulkApply() {
     title: e.title, body: e.body,
     tags: field === 'tags' ? [...e.tags, name] : e.tags,
     people: field === 'people' ? [...e.people, name] : e.people,
+    refs: e.refs,
   }, base + i));
   await putVersions(versions);
   $('bulk-result').innerHTML = `<p class="muted">${versions.length}日に付けました。</p>`;
@@ -2318,10 +2295,9 @@ function renderView() {
 // 設定
 // =====================================================================
 function renderSettingsInfo() {
-  const versions = S.rows.size + S.outbox.size + inboxRows.size;
-  const all = allEntries();
-  const years = Array.from(new Set(all.map(e => e.day.slice(0, 4)))).sort();
-  $('st-summary').textContent = `記録 ${countDays(all)}日分${years.length ? `（${years[0]}〜${years[years.length - 1]}年）` : ''}・保存された版 ${versions}件`;
+  const versions = S.rows.size + S.outbox.size;
+  const years = Array.from(new Set(S.entries.map(e => e.day.slice(0, 4)))).sort();
+  $('st-summary').textContent = `記録 ${S.entries.length}日分${years.length ? `（${years[0]}〜${years[years.length - 1]}年）` : ''}・保存された版 ${versions}件`;
   const bad = Array.from(S.dec.values()).filter(v => v === null).length + S.inboxBad;
   $('st-sync').textContent = [
     !supa ? 'サーバーに接続できません（この端末のコピーで動いています）' : online() ? 'オンライン' : 'オフライン（この端末に保存し、つながったら送ります）',
@@ -2350,7 +2326,8 @@ async function runCsvImport() {
   const plan = C.buildImport(csvRows, { eventTag: $('csv-event').checked, otherTags: $('csv-other').checked }, new Set(S.entryMap.keys()));
   if (!plan.versions.length) return;
   const btn = $('csv-go'); btn.disabled = true; btn.textContent = '暗号化しています…';
-  await putVersions(plan.versions);
+  const latest = C.latestVersions(S.dec.values()); // 削除した日に取り込むときも、Duetの取り込み済みの印を引き継ぐ
+  await putVersions(plan.versions.map(v => C.makeVersion(v.day, { ...v, refs: (latest.get(v.day) || {}).refs }, v.ts)));
   btn.disabled = false; btn.textContent = '取り込む'; btn.hidden = true;
   $('csv-input').value = '';
   $('csv-preview').textContent = `${plan.versions.length}日分を取り込みました。送信は自動で続きます（右上の表示で確認できます）。`;
@@ -2358,7 +2335,7 @@ async function runCsvImport() {
 }
 
 function exportJson() {
-  const data = { app: 'diary', exportedAt: new Date().toISOString(), entries: C.sortDesc(allEntries()).reverse().map(e => ({ day: e.day, title: e.title, body: e.body, tags: e.tags, people: e.people, ...(e.duet ? { source: 'Duet' } : {}) })) };
+  const data = { app: 'diary', exportedAt: new Date().toISOString(), entries: C.sortDesc(S.entries).reverse().map(e => ({ day: e.day, title: e.title, body: e.body, tags: e.tags, people: e.people })) };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -2528,8 +2505,6 @@ $('photo-date-input').addEventListener('change', async (e) => {
 // どこかのカード・日付ボタンを押したら、その日を開く
 document.querySelector('main').addEventListener('click', (e) => {
   if (e.target.closest('.meal img')) { const img = e.target.closest('img'); $('lightbox-img').src = img.src; $('lightbox').hidden = false; return; }
-  const dd = e.target.closest('[data-duet-del]');
-  if (dd) { hideDuet(dd.dataset.duetDel); return; }
   const mgHead = e.target.closest('.mg-head');
   if (mgHead) {
     const g = mgHead.closest('.mg-group');
@@ -2596,6 +2571,7 @@ $('settings-close').addEventListener('click', closeSettings);
 $('settings').addEventListener('click', (e) => { if (e.target === $('settings')) closeSettings(); });
 $('st-sync-now').addEventListener('click', () => sync());
 $('st-full').addEventListener('click', async () => {
+  S.synced = false;
   S.rows.clear(); for (const k of Array.from(S.dec.keys())) if (k[0] === 'r') S.dec.delete(k);
   await idbClear('rows'); S.lastId = 0; await idbPut('meta', { k: 'lastId', v: 0 });
   if (idb2) { await inboxSyncing; inboxRows.clear(); privRows.clear(); inboxDec.clear(); privDec.clear(); await idb2Req('inbox', 'readwrite', st => st.clear()); await idb2Req('private', 'readwrite', st => st.clear()); await rebuildInbox(); }

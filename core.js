@@ -71,7 +71,11 @@
     const tags = uniq((fields.tags || []).map(normalizeTag).filter(Boolean));
     const people = uniq((fields.people || []).map(normalizeTag).filter(Boolean));
     const deleted = !!fields.deleted || (!title && !body.trim() && !tags.length && !people.length);
-    return { v: PAYLOAD_VERSION, day, ts: ts || Date.now(), title, body, tags, people, deleted };
+    const v = { v: PAYLOAD_VERSION, day, ts: ts || Date.now(), title, body, tags, people, deleted };
+    // refs：この版に取り込み済みの、Duetの日記。編集や削除をしても引き継ぐ（引き継がないと、もう一度取り込まれる）
+    const refs = uniq((fields.refs || []).filter(r => typeof r === 'string'));
+    if (refs.length) v.refs = refs;
+    return v;
   }
 
   async function encryptRow(key, version) {
@@ -87,7 +91,7 @@
       return {
         day: p.day, ts: p.ts, title: p.title || '', body: p.body || '',
         tags: Array.isArray(p.tags) ? p.tags : [], people: Array.isArray(p.people) ? p.people : [],
-        deleted: !!p.deleted,
+        deleted: !!p.deleted, refs: Array.isArray(p.refs) ? p.refs : [],
       };
     } catch (e) { return null; }
   }
@@ -142,13 +146,33 @@
       const title = typeof p.title === 'string' ? p.title.trim() : '';
       const body = typeof p.body === 'string' ? p.body.replace(/\s+$/, '') : '';
       if (!title && !body.trim()) return null;
-      return { day: row.day, title, body, tags: [], people: [], duet: true, ref: inboxRef(row) };
+      return { day: row.day, title, body, ref: inboxRef(row) };
     } catch (e) { return null; }
   }
   // 1件を指す名前。行番号ではなく暗号文側の値を使うので、同じ行を入れ直されても同じ1件として扱える
   function inboxRef(row) { return row.epk + '.' + row.iv; }
 
-  // 日記帳だけの控え（秘密鍵・Duetの日記を消した印）。合言葉の鍵で暗号化する
+  // 受け取った日記を、その日のふつうの日記に入れた版を作る
+  //  base ＝ その日の最新版（なければ null、削除した版でもよい）。base の文章はそのまま残し、後ろに足す
+  //  ts は base の直後にする。ほかの端末でまだ送られていないTakの編集があれば、必ずそちらが最新になる
+  //  （その版には refs がないので、次の同期で、その編集の後ろに足し直される）
+  const DUET_MARK = '【クラウディア】';
+  function mergeInbox(day, base, items) {
+    const fresh = items.filter(e => e.day === day && !(base && (base.refs || []).includes(e.ref)));
+    if (!fresh.length) return null;
+    const b = base || { title: '', body: '', tags: [], people: [], refs: [] };
+    const titles = [b.title], bodies = [b.body];
+    for (const e of fresh) {
+      if (e.title) titles.push(DUET_MARK + e.title.replace(/\s*\n\s*/g, ' '));
+      if (e.body.trim()) bodies.push(DUET_MARK + e.body);
+    }
+    return makeVersion(day, {
+      title: titles.filter(Boolean).join('、'), body: bodies.filter(x => x.trim()).join('\n\n'),
+      tags: b.tags, people: b.people, refs: (b.refs || []).concat(fresh.map(e => e.ref)),
+    }, base ? base.ts + 1 : parseDay(day).getTime());
+  }
+
+  // 日記帳だけの控え（秘密鍵）。合言葉の鍵で暗号化する
   async function sealPrivate(key, obj) { return encryptJSON(key, obj, 'private'); }
   async function openPrivate(key, row) {
     try { return await decryptJSON(key, row.iv, row.ciphertext, 'private'); } catch (e) { return null; }
@@ -156,13 +180,17 @@
 
   // 版の集まりから、日ごとの最新版だけを残す（削除された日は除く）
   // 「最新」は暗号文の中の ts で決める（サーバーの時刻や行番号は信用しない）
-  function reduceLatest(versions) {
+  function latestVersions(versions) {
     const latest = new Map();
     for (const v of versions) {
       if (!v) continue;
       const cur = latest.get(v.day);
       if (!cur || v.ts > cur.ts) latest.set(v.day, v);
     }
+    return latest; // 削除された日も含む
+  }
+  function reduceLatest(versions) {
+    const latest = latestVersions(versions);
     const out = new Map();
     for (const [day, v] of latest) if (!v.deleted) out.set(day, v);
     return out;
@@ -390,8 +418,8 @@
   return {
     KDF_SALT_B64, KDF_ITERATIONS,
     bufToB64, b64ToBuf, deriveKey, exportKey, importKey, encryptJSON, decryptJSON,
-    makeVersion, encryptRow, decryptRow, reduceLatest,
-    createInboxKey, sealInbox, openInbox, inboxRef, sealPrivate, openPrivate,
+    makeVersion, encryptRow, decryptRow, latestVersions, reduceLatest,
+    createInboxKey, sealInbox, openInbox, inboxRef, mergeInbox, DUET_MARK, sealPrivate, openPrivate,
     toDay, parseDay, addDays, weekday, isValidDay, formatDay, WEEKDAYS,
     normalizeTag, splitTagInput, tagStats, occurrence,
     sortDesc, sameDayPast, missingDays, isEvent, groupEvents, search, findByKeywords,
