@@ -15,6 +15,7 @@ PWA ＋ Supabase（GitHub → Vercel）で動く、自分用の日記帳です�
 | `core.js` | 暗号化、CSV取り込み、集計（画面に依存しない部分） |
 | `sw.js` / `manifest.webmanifest` / `icon-*.png` | PWA（ホーム画面に追加、オフライン起動） |
 | `schema.sql` | Supabaseのテーブル設定 |
+| `schema-duet.sql` | Duetから受け取るためのテーブル設定（`schema.sql` のあとに実行） |
 
 ## 設置手順
 
@@ -29,8 +30,64 @@ PWA ＋ Supabase（GitHub → Vercel）で動く、自分用の日記帳です�
 
 2台目の端末では、合言葉を1回入力するだけで開けます（既存の記録で合言葉が正しいか確認します）。
 
+## Duetから書き込む
+
+Duetは公開鍵で暗号化して書き込むだけで、日記は読めません。読めるのは、合言葉で開いた日記帳だけです。
+
+1. `schema-duet.sql` を SQL Editor で Run
+2. アプリの ⚙︎ → Duetから書き込む → **公開鍵をコピー** し、Duetに渡す（鍵は最初に押したときに作られます）
+
+公開鍵を知っている人は日記を書き込めるので、**公開鍵をリポジトリなど人目に触れる場所に置かないでください**。
+
+### 暗号化の書き方（1件ごと）
+
+base64はすべて標準形式（`+` `/` と末尾の `=` あり）です。
+
+1. 公開鍵（base64・88文字）を戻すと、P-256の非圧縮形式の公開鍵（65バイト）
+2. **1件ごとに新しい**使い捨てのP-256鍵ペアを作る。`epk` ＝ 使い捨て公開鍵（非圧縮65バイト）
+3. 共有値 ＝ ECDH(使い捨て秘密鍵, 公開鍵)（32バイト）
+4. AES鍵 ＝ HKDF-SHA256(入力 ＝ 共有値, salt ＝ `epk` の65バイト, info ＝ `diary-inbox-v1`, 長さ32バイト)
+5. 平文 ＝ UTF-8のJSON `{"title":"見出し","body":"本文"}`（どちらか片方は空でもよい）
+6. 暗号文 ＝ AES-256-GCM(`iv` ＝ 乱数12バイト, 追加認証データ ＝ `diary-inbox:2026-01-31` のように日付を付けた文字)。末尾に認証タグ16バイト
+
+### 送り先
+
+`POST {SUPABASE_URL}/rest/v1/diary-inbox`（ヘッダー `apikey: {SUPABASE_KEY}`、`Content-Type: application/json`）
+
+| 列 | 中身 |
+|---|---|
+| `day` | 日付 `YYYY-MM-DD`（平文。追加認証データの日付と同じにする） |
+| `epk` | 使い捨て公開鍵のbase64（88文字） |
+| `iv` | base64（16文字） |
+| `ciphertext` | 暗号文＋認証タグのbase64 |
+
+Pythonの見本（`cryptography` を使用）：
+
+```python
+import os, json, base64
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+def seal(public_key_b64, day, title, body):
+    b64 = lambda b: base64.b64encode(b).decode()
+    pub = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), base64.b64decode(public_key_b64))
+    eph = ec.generate_private_key(ec.SECP256R1())
+    epk = eph.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    key = HKDF(hashes.SHA256(), 32, epk, b"diary-inbox-v1").derive(eph.exchange(ec.ECDH(), pub))
+    iv = os.urandom(12)
+    data = json.dumps({"title": title, "body": body}, ensure_ascii=False).encode()
+    ct = AESGCM(key).encrypt(iv, data, f"diary-inbox:{day}".encode())
+    return {"day": day, "epk": b64(epk), "iv": b64(iv), "ciphertext": b64(ct)}
+```
+
+`diary-private` は日記帳だけが使います（合言葉で暗号化した秘密鍵と、Duetの日記を消した印）。Duetの日記を「削除」すると表示から外れますが、暗号文は残ります。
+
+本当に消したいときは、アプリからではなく、管理者として Supabase の `diary-inbox` のその行を消します。そのあと各端末で ⚙︎ →「全件を読み直す」を押すと、端末に残った暗号文のコピーも消えます。
+
 ## 注意
 
 - **合言葉を忘れると復元できません。** ⚙︎ →「書き出す」で時々バックアップを取ってください（書き出したファイルは暗号化されていません）
-- `core.js` の `KDF_SALT_B64` と `KDF_ITERATIONS` は変更しないでください。変更すると、過去の記録が読めなくなります
+- `core.js` の `KDF_SALT_B64`・`KDF_ITERATIONS`・`INBOX_INFO` は変更しないでください。変更すると、過去の記録が読めなくなります
 - Supabase の URL・キーは `index.html` 冒頭の `SUPABASE_URL` / `SUPABASE_KEY` にあります
